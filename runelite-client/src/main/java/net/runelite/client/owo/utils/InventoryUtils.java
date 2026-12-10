@@ -213,7 +213,7 @@ public class InventoryUtils {
         }
         int usedSlots = 0;
         for (Item item : inventoryItems) {
-            if (item != null && item.getId() < 0) {
+            if (item != null && item.getId() > 0) {
                 usedSlots++;
             }
         }

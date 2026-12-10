@@ -78,15 +78,19 @@ public class CalcifiedRocks extends OwoLogic<CalcifiedRocks.State> {
                     setState(State.FIND_ROCK);
                     break;
                 }
+                if (playerModule.isInventoryFull()) {
+                    plugin.setDebugText("Inventory full, empty first.");
+                    break;
+                }
                 break;
             case FIND_ROCK:
                 if (isMining) {
                     setState(State.MINING);
                     break;
                 }
-                if (canAct()) {
+                if (canAct() && !isMoving()) {
                     interactionManager.clickClosestGameObject(rockIds, "Calcified Rocks");
-                    debounce(800);
+                    debounce(2400);
                 }
                 break;
             case MINING:

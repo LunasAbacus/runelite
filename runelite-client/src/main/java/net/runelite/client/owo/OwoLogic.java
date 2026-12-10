@@ -1,5 +1,6 @@
 package net.runelite.client.owo;
 
+import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.*;
 import net.runelite.api.coords.WorldPoint;
@@ -93,6 +94,8 @@ public abstract class OwoLogic<S extends Enum<S>> {
     }
 
     private WorldPoint lastLocation;
+    @Getter
+    private boolean isMoving;
     private int ticksSinceAction = 0;
 
     protected boolean isPerformingAction() {
@@ -192,7 +195,7 @@ public abstract class OwoLogic<S extends Enum<S>> {
         boolean performingAction = local.getAnimation() != -1 || local.getInteracting() != null;
 
         WorldPoint current = local.getWorldLocation();
-        boolean isMoving = lastLocation != null && !current.equals(lastLocation);
+        isMoving = lastLocation != null && !current.equals(lastLocation);
         lastLocation = current;
 
         if (performingAction || isMoving) {
