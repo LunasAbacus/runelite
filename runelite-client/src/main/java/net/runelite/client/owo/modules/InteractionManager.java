@@ -4,7 +4,6 @@ import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.*;
 import net.runelite.api.Point;
-import net.runelite.api.annotations.Interface;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.widgets.Widget;
 import net.runelite.api.widgets.WidgetInfo;
@@ -129,6 +128,11 @@ public class InteractionManager {
             plugin.setDebugText("Failed to find GameObject: " + name);
             log.debug("Failed to find GameObject: {}", name);
         }
+    }
+
+    public boolean isGameObjectNearby(final List<Integer> gameObjectIds) {
+        Optional<Point> point = worldTrackingModule.findClosestTrackedGameObject(client, gameObjectIds);
+        return point.isPresent();
     }
 
     public void clickGameObject(final GameObject gameObject) {
