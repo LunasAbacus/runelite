@@ -1,22 +1,18 @@
 package net.runelite.client.owo.logics;
 
 import lombok.extern.slf4j.Slf4j;
-import net.runelite.api.GameObject;
 import net.runelite.api.Player;
-import net.runelite.api.Point;
-import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.events.AnimationChanged;
+import net.runelite.api.events.ChatMessage;
 import net.runelite.api.events.GameTick;
 import net.runelite.api.gameval.ObjectID;
 import net.runelite.client.owo.OwoLogic;
-import net.runelite.client.owo.instruction.Command;
 import net.runelite.client.owo.instruction.InstructionFactory;
 import net.runelite.client.owo.utils.*;
 import net.runelite.client.plugins.mining.MiningAnimation;
 import net.runelite.client.plugins.owo.OwoPlugin;
 
 import java.util.List;
-import java.util.Optional;
 
 @Slf4j
 public class CalcifiedRocks extends OwoLogic<CalcifiedRocks.State> {
@@ -68,6 +64,14 @@ public class CalcifiedRocks extends OwoLogic<CalcifiedRocks.State> {
         Player local = client.getLocalPlayer();
         int animId = local.getAnimation();
         isMining |= MiningAnimation.MINING_ANIMATIONS.contains(animId);
+    }
+
+    @Override
+    public void onChatMessage(ChatMessage event) {
+        super.onChatMessage(event);
+        if (event.getMessage().contains("There isn't currently anything to mine here.")) {
+            idle(60_000);
+        }
     }
 
     private void updateState() {

@@ -83,6 +83,10 @@ public abstract class OwoLogic<S extends Enum<S>> {
         nextActionTime = System.currentTimeMillis() + delayMs;
     }
 
+    protected void idle(long waitMs) {
+        debounce(waitMs);
+    }
+
     private int lastStateChangeTick = Integer.MAX_VALUE;
     protected void setState(S newState) {
         if (state != newState) {
