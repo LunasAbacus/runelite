@@ -94,7 +94,7 @@ public class CalcifiedRocks extends OwoLogic<CalcifiedRocks.State> {
                 }
                 if (canAct() && !isMoving()) {
                     interactionManager.clickClosestGameObject(rockIds, "Calcified Rocks");
-                    debounce(2400);
+                    debounce(3400);
                 }
                 break;
             case MINING:

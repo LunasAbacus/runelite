@@ -27,7 +27,8 @@ public abstract class OwoLogic<S extends Enum<S>> {
     private static final long DISCORD_MESSAGE_RATE_LIMIT_MS = 60_000L;
 
     protected S state;
-    private long nextActionTime = 0;
+    private long retryAfterTime = 0;
+    private long pauseUntilTime = 0;
     private final Map<String, Long> lastDiscordMessageTimes = new HashMap<>();
 
     public enum TaskIntensity {
@@ -76,23 +77,27 @@ public abstract class OwoLogic<S extends Enum<S>> {
     public void shutDown() { }
 
     protected boolean canAct() {
-        return System.currentTimeMillis() >= nextActionTime;
+        long now = System.currentTimeMillis();
+        return now >= retryAfterTime && now >= pauseUntilTime;
     }
 
+    // Retry delay, cleared when the state changes.
     protected void debounce(long delayMs) {
-        nextActionTime = System.currentTimeMillis() + delayMs;
+        retryAfterTime = System.currentTimeMillis() + delayMs;
     }
 
+    // Mandatory pause, preserved across state changes.
     protected void idle(long waitMs) {
-        debounce(waitMs);
+        pauseUntilTime = Math.max(pauseUntilTime, System.currentTimeMillis() + waitMs);
     }
 
     private int lastStateChangeTick = Integer.MAX_VALUE;
+
     protected void setState(S newState) {
         if (state != newState) {
             state = newState;
             lastStateChangeTick = client.getTickCount();
-            nextActionTime = 0;
+            retryAfterTime = 0;
             plugin.setCurrentState(newState.name());
         }
     }
