@@ -3,6 +3,7 @@ package net.runelite.client.owo.logics;
 import net.runelite.api.events.GameTick;
 import net.runelite.api.gameval.ItemID;
 import net.runelite.client.owo.OwoLogic;
+import net.runelite.client.owo.utils.ItemAmount;
 import net.runelite.client.plugins.owo.OwoPlugin;
 
 import java.util.*;
@@ -15,7 +16,7 @@ public class Salamanders extends OwoLogic<Salamanders.State> {
     }
 
     private static final List<Integer> RESETTABLE_OBJECTS = List.of(8734, 62523);
-    private static final int SALAMANDER_ID = ItemID.ORANGE_SALAMANDER; // 10146
+    private static final int SALAMANDER_ID = ItemID.ORANGE_SALAMANDER;
 
     public Salamanders(final OwoPlugin plugin) {
         super(plugin, State.IDLE, List.of(), RESETTABLE_OBJECTS);
@@ -25,38 +26,30 @@ public class Salamanders extends OwoLogic<Salamanders.State> {
     @Override
     public void onGameTick(GameTick t) {
         super.onGameTick(t);
-
         updateState();
     }
 
     private void updateState() {
         switch (state) {
             case IDLE:
-                if (playerModule.doesInventoryContainItem(SALAMANDER_ID)) {
+                if (playerModule.doesInventoryContainAllItems(List.of(ItemAmount.ofCount(SALAMANDER_ID, 8)))) {
                     setState(State.EMPTY_INVENTORY);
-                    break;
-                }
-
-                if (interactionManager.isGameObjectNearby(RESETTABLE_OBJECTS)) {
+                } else if (interactionManager.isGameObjectNearby(RESETTABLE_OBJECTS)) {
                     setState(State.RESET_TRAP);
-                    break;
                 }
-
                 break;
             case RESET_TRAP:
-                if (canAct()) {
+                if (canAct() && !isPerformingAction(4)) {
                     interactionManager.clickClosestGameObject(RESETTABLE_OBJECTS, "Net Traps");
-                    idle(8500);
+                    idle(1500);
                     setState(State.IDLE);
-                    break;
                 }
                 break;
             case EMPTY_INVENTORY:
-                if (canAct()) {
-                    interactionManager.clickItemInInventory(SALAMANDER_ID, "Salamander");
+                if (canAct() && !isPerformingAction(4)) {
+                    interactionManager.clickAllItemsInInventory(SALAMANDER_ID, "Salamander");
                     idle(800);
                     setState(State.IDLE);
-                    break;
                 }
                 break;
         }

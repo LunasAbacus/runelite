@@ -45,6 +45,15 @@ public class InstructionFactory {
         ));
     }
 
+    public static Command createClickAllCommand(List<Point> points, int minMilliseconds, int maxMilliseconds){
+        List<Instruction> instructions = new ArrayList<>();
+        for (Point point : points) {
+            instructions.add(InstructionFactory.createClickInstruction(point));
+            instructions.add(InstructionFactory.createIdleByMillisInstruction(minMilliseconds, maxMilliseconds));
+        }
+        return new Command(instructions);
+    }
+
     public static Instruction createClickInstruction(int x, int y) {
         return createClickInstruction(x, y, Left_CLICK_BUTTON);
     }

@@ -65,6 +65,53 @@ public class InventoryUtils {
         return Optional.empty();
     }
 
+    public static List<Point> findAllInventoryItemPoints(Client client, Item[] inventoryItems, int itemId) {
+        if (client == null || inventoryItems == null) {
+            log.debug("Client or Inventory Items are null");
+            return List.of();
+        }
+
+        int canonicalItemId = canonicalizeItemId(client, itemId);
+
+        if (findInventoryRootWidgets(client).isEmpty()) {
+            log.debug("Inventory is missing or closed");
+            return List.of();
+        }
+
+        int maxSlots = Math.min(INVENTORY_SLOT_COUNT, inventoryItems.length);
+        List<Point> points = new ArrayList<>();
+        for (int slot = 0; slot < maxSlots; slot++) {
+            Item item = inventoryItems[slot];
+            if (item == null || item.getId() <= 0 || canonicalizeItemId(client, item.getId()) != canonicalItemId) {
+                continue;
+            }
+
+            Optional<Widget> slotWidget = findInventorySlotWidget(client, slot);
+            if (slotWidget.isEmpty()) {
+                continue;
+            }
+
+            Rectangle bounds = slotWidget.get().getBounds();
+            if (bounds == null || bounds.isEmpty()) {
+                continue;
+            }
+
+            int x = (int) bounds.getCenterX();
+            int y = (int) bounds.getCenterY();
+            Point point = new Point(x, y);
+
+            if (OwoUtils.isPointOnScreen(point, client)) {
+                points.add(point);
+            }
+        }
+
+        if (points.isEmpty()) {
+            log.debug("No items in inventory matched given itemId: {}", itemId);
+        }
+
+        return points;
+    }
+
     public static Optional<Point> findInventorySlotPoint(Client client, int slotNumber) {
         if (client == null || slotNumber < 0 || slotNumber >= INVENTORY_SLOT_COUNT) {
             return Optional.empty();

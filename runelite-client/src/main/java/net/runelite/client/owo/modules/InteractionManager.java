@@ -8,6 +8,7 @@ import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.widgets.Widget;
 import net.runelite.api.widgets.WidgetInfo;
 import net.runelite.client.owo.instruction.Command;
+import net.runelite.client.owo.instruction.Instruction;
 import net.runelite.client.owo.instruction.InstructionFactory;
 import net.runelite.client.owo.instruction.OwoServer;
 import net.runelite.client.owo.utils.BankUtils;
@@ -20,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 @Slf4j
 public class InteractionManager {
@@ -177,6 +179,16 @@ public class InteractionManager {
         Optional<Point> point = InventoryUtils.findInventoryItemPoint(client, inventoryItems, itemId);
         if (point.isPresent()) {
             server.updateCommand(InstructionFactory.createClickCommand(point.get()));
+        } else {
+            plugin.setDebugText("Failed to find inventory item: " + name);
+            log.debug("Failed to find inventory item: {}", name);
+        }
+    }
+
+    public void clickAllItemsInInventory(final int itemId, final String name) {
+        List<Point> points = InventoryUtils.findAllInventoryItemPoints(client, inventoryItems, itemId);
+        if (!points.isEmpty()) {
+            server.updateCommand(InstructionFactory.createClickAllCommand(points, 50, 100));
         } else {
             plugin.setDebugText("Failed to find inventory item: " + name);
             log.debug("Failed to find inventory item: {}", name);
