@@ -15,8 +15,8 @@ public class Salamanders extends OwoLogic<Salamanders.State> {
         RESET_TRAP
     }
 
-    private static final List<Integer> RESETTABLE_OBJECTS = List.of(8734, 62523);
-    private static final int SALAMANDER_ID = ItemID.ORANGE_SALAMANDER;
+    private static final List<Integer> RESETTABLE_OBJECTS = List.of(8734, 8986, 62523, 62525);
+    private static final int SALAMANDER_ID = ItemID.RED_SALAMANDER;
 
     public Salamanders(final OwoPlugin plugin) {
         super(plugin, State.IDLE, List.of(), RESETTABLE_OBJECTS);
