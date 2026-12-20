@@ -172,13 +172,13 @@ public class ArdyKnights extends OwoLogic<ArdyKnights.State> {
                 // TODO Wait if character is moving so not bouncing
                 plugin.setDebugText("Pickpocketing");
                 sentDiscordMessage = false;
-                interactionManager.clickClosestNpc(knightIds, "Knight");
+                interactionManager.targetMovingNpc(knightIds, false);
                 timesLost = 0;
                 setState(State.START);
                 break;
             case STUNNED:
                 plugin.setDebugText("Stunned");
-                interactionManager.hoverClosestNpc(knightIds, "Knight");
+                interactionManager.targetMovingNpc(knightIds, true);
                 setState(State.START);
                 break;
         }

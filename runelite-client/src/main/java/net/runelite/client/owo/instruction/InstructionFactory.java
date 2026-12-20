@@ -25,7 +25,18 @@ public class InstructionFactory {
     }
 
     public static Command createHoverCommand(Point point) {
-        return new Command(List.of(createClickInstruction(point.getX(), point.getY(), MIDDLE_CLICK_BUTTON)));
+        return createHoverCommand(point, 6);
+    }
+
+    public static Command createHoverCommand(Point point, int radius) {
+        return new Command(List.of(new Instruction(InstructionType.HOVER, InstructionParameters.builder()
+                .x(point.getX()).y(point.getY()).radius(radius).build())));
+    }
+
+    public static Command createClickCommand(Point point, int radius) {
+        Instruction click = createClickInstruction(point);
+        click.getParameters().setRadius(radius);
+        return new Command(List.of(click));
     }
 
     public static Command createShiftClickCommand(int x, int y) {
@@ -153,10 +164,16 @@ public class InstructionFactory {
     }
 
     public static Command createBankTransactionCommand(List<Point> points) {
+        return createBankTransactionCommand(points, null);
+    }
+
+    public static Command createBankTransactionCommand(List<Point> points, Integer radius) {
         List<Instruction> instructions = new ArrayList<>();
 
         for (Point point : points) {
-            instructions.add(createClickInstruction(point));
+            Instruction click = createClickInstruction(point);
+            click.getParameters().setRadius(radius);
+            instructions.add(click);
         }
 
         // Wait for withdraw action to complete before closing

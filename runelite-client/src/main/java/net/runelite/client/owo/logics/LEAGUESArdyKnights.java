@@ -112,12 +112,12 @@ public class LEAGUESArdyKnights extends OwoLogic<LEAGUESArdyKnights.State> {
                 break;
             case READY_TO_PICKPOCKET:
                 plugin.setDebugText("Pickpocketing");
-                interactionManager.clickClosestNpc(knightIds, "Knight");
+                interactionManager.targetMovingNpc(knightIds, false);
                 setState(State.START);
                 break;
             case STUNNED:
                 plugin.setDebugText("Stunned");
-                interactionManager.hoverClosestNpc(knightIds, "Knight");
+                interactionManager.targetMovingNpc(knightIds, true);
                 setState(State.START);
                 break;
         }

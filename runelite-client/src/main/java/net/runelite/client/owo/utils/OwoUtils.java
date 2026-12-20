@@ -16,8 +16,22 @@ import java.util.concurrent.ThreadLocalRandom;
 
 @Slf4j
 public class OwoUtils {
+    public static int safeRadius(Shape shape, Point point) {
+        // WindMouse samples X and Y independently. Keep the entire square inside the shape.
+        for (int r = 6; r > 0; r--) {
+            if (shape != null && shape.contains(point.getX() - r, point.getY() - r, 2 * r + 1, 2 * r + 1)) {
+                return r;
+            }
+        }
+        return 0;
+    }
+
     public static Optional<Point> getNpcClickPoint(NPC npc, Client client) {
-        Rectangle bounds = npc.getConvexHull().getBounds();
+        Shape hull = npc.getConvexHull();
+        if (hull == null) {
+            return Optional.empty();
+        }
+        Rectangle bounds = hull.getBounds();
         int centerX = bounds.x + bounds.width / 2;
         int centerY = bounds.y + bounds.height / 2;
         Point point = new Point(centerX, centerY);
@@ -56,6 +70,9 @@ public class OwoUtils {
         }
 
         Polygon poly = Perspective.getCanvasTilePoly(client, lp);
+        if (poly == null) {
+            return Optional.empty();
+        }
 
         Rectangle r = poly.getBounds();
         Point point = new Point(

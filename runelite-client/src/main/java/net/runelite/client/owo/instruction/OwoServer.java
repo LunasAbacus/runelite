@@ -26,7 +26,8 @@ public class OwoServer {
     private ExecutorService httpExecutor;
     private ObjectMapper objectMapper;
 
-    private Command command = InstructionFactory.createDefaultIdle();
+    private volatile Command command = InstructionFactory.createDefaultIdle();
+    private volatile Command delivered;
 
     private final String token;
     private final String channelID;
@@ -54,7 +55,8 @@ public class OwoServer {
                     return;
                 }
 
-                byte[] bytes = objectMapper.writeValueAsBytes(command);
+                Command snapshot = command;
+                byte[] bytes = objectMapper.writeValueAsBytes(snapshot);
 
                 exchange.getResponseHeaders().add("Content-Type", "application/json; charset=utf-8");
                 exchange.sendResponseHeaders(200, bytes.length);
@@ -62,6 +64,7 @@ public class OwoServer {
                 try (OutputStream os = exchange.getResponseBody()) {
                     os.write(bytes);
                 }
+                delivered = snapshot;
             } finally {
                 exchange.close();
             }
@@ -99,8 +102,17 @@ public class OwoServer {
         server.start();
     }
 
-    public void updateCommand(final Command command) {
+    public synchronized void updateCommand(final Command command) {
         this.command = command;
+    }
+
+    // Predictions must never displace a command that hasn't been served yet.
+    public synchronized boolean tryHover(Command hover) {
+        if (command != delivered) {
+            return false;
+        }
+        command = hover;
+        return true;
     }
 
     public void postDiscordMessage(final String message) {

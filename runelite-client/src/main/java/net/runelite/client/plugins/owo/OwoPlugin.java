@@ -145,6 +145,9 @@ public class OwoPlugin extends Plugin
 			case CALCIFIED_ROCKS:
 				this.activeLogic = new CalcifiedRocks(this);
 				break;
+			case FOSSIL_ISLAND_HARDWOODS:
+				this.activeLogic = new FossilIslandHardwoods(this);
+				break;
 			case SALAMANDARS:
 				this.activeLogic = new Salamanders(this);
 				break;

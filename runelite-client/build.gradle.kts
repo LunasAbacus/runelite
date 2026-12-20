@@ -154,6 +154,22 @@ tasks.withType<net.runelite.gradle.index.IndexTask> {
 tasks.processResources {
     inputs.property("projectVersion", project.version)
 
+    // Snapshot builds have no Plugin Hub manifest. Use the newest release in this checkout's history.
+    val pluginHubVersion = if (project.version.toString().endsWith("-SNAPSHOT")) {
+        val tags = providers.exec {
+            commandLine("git", "tag", "--merged", "HEAD", "--sort=-version:refname", "--list", "runelite-parent-*")
+        }.standardOutput.asText.get()
+        val release = Regex("""runelite-parent-\d+(\.\d+)+""")
+        tags.lineSequence().firstOrNull { release.matches(it) }?.removePrefix("runelite-parent-")
+            ?: run {
+                logger.warn("No RuneLite release tags found. Fetch tags to enable the Plugin Hub.")
+                project.version.toString()
+            }
+    } else {
+        project.version.toString()
+    }
+    inputs.property("pluginHubVersion", pluginHubVersion)
+
     val commit = ByteArrayOutputStream()
     exec {
         commandLine("git", "rev-parse", "--short=7", "HEAD")
@@ -167,6 +183,7 @@ tasks.processResources {
     }
 
     filesMatching("net/runelite/client/runelite.properties") {
+        filter { it.replace("runelite.pluginhub.version=\${project.version}", "runelite.pluginhub.version=$pluginHubVersion") }
         filter { it.replace("\${project.version}", project.version.toString()) }
         filter { it.replace("\${git.commit.id.abbrev}", commit.toString().trim()) }
         filter { it.replace("\${git.dirty}", dirty.toString().isNotBlank().toString()) }

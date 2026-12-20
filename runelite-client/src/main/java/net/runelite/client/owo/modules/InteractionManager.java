@@ -161,14 +161,22 @@ public class InteractionManager {
         }
     }
 
-    public void hoverClosestNpc(final List<Integer> npcIds, final String name) {
-        Optional<Point> point = worldTrackingModule.findClosestTrackedNpcPoint(client, npcIds);
-        if (point.isPresent()) {
-            server.updateCommand(InstructionFactory.createHoverCommand(point.get()));
-        } else {
-            plugin.setDebugText("Failed to hover NPC: " + name);
-            log.debug("Failed to hover NPC: {}", name);
+    public void targetMovingNpc(List<Integer> npcIds, boolean hover) {
+        // Re-read the silhouette for every attempt, including the first click after a stun.
+        Shape hull = findClosestNPC(npcIds).map(NPC::getConvexHull).orElse(null);
+        if (hull == null) {
+            plugin.setDebugText("No visible NPC target");
+            return;
         }
+        Rectangle bounds = hull.getBounds();
+        Point point = new Point((int) bounds.getCenterX(), (int) bounds.getCenterY());
+        if (!hull.contains(point.getX(), point.getY()) || !OwoUtils.isPointOnScreen(point, client)) {
+            return;
+        }
+        // Stay near the torso rather than sampling the edges of an extended arm.
+        int radius = Math.min(Math.min(bounds.width, bounds.height) / 4, OwoUtils.safeRadius(hull, point));
+        server.updateCommand(hover ? InstructionFactory.createHoverCommand(point, radius)
+                : InstructionFactory.createClickCommand(point, radius));
     }
 
     public Optional<NPC> findClosestNPC(final List<Integer> npcIds) {
