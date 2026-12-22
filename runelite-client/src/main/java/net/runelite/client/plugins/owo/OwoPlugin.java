@@ -100,6 +100,9 @@ public class OwoPlugin extends Plugin
 			case NO_OP:
 				this.activeLogic = new NoOpLogic(this);
 				break;
+			case BARROWS:
+				this.activeLogic = new Barrows(this);
+				break;
 			case GEMSTONE_CRAB:
 				this.activeLogic = new GemstoneCrab(this);
 				break;

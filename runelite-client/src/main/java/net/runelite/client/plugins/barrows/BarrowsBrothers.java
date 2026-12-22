@@ -26,13 +26,14 @@ package net.runelite.client.plugins.barrows;
 
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
+import net.runelite.api.Client;
 import net.runelite.api.annotations.Varbit;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.gameval.VarbitID;
 
 @RequiredArgsConstructor
 @Getter
-enum BarrowsBrothers
+public enum BarrowsBrothers
 {
 	AHRIM("Ahrim", new WorldPoint(3566, 3289, 0), VarbitID.BARROWS_KILLED_AHRIM),
 	DHAROK("Dharok", new WorldPoint(3575, 3298, 0), VarbitID.BARROWS_KILLED_DHAROK),
@@ -45,4 +46,14 @@ enum BarrowsBrothers
 	private final WorldPoint location;
 	@Getter(onMethod_ = {@Varbit})
 	private final int killedVarbit;
+
+	public static int rewardPotential(Client client)
+	{
+		int points = client.getVarbitValue(VarbitID.BARROWS_KILLED_MONSTER);
+		for (BarrowsBrothers brother : values())
+		{
+			points += 2 * client.getVarbitValue(brother.killedVarbit);
+		}
+		return points;
+	}
 }
