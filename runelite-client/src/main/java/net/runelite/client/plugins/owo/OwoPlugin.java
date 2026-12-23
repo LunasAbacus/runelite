@@ -145,6 +145,9 @@ public class OwoPlugin extends Plugin
 			case LEAGUE_ARDY_KNIGHTS:
 				this.activeLogic = new LEAGUESArdyKnights(this);
 				break;
+			case TITHE_FARM:
+				this.activeLogic = new TitheFarm(this);
+				break;
 			case CALCIFIED_ROCKS:
 				this.activeLogic = new CalcifiedRocks(this);
 				break;
