@@ -18,7 +18,7 @@ import java.util.Optional;
 
 @Slf4j
 public class InventoryUtils {
-    private static final int INVENTORY_SLOT_COUNT = 28;
+    public static final int INVENTORY_SLOT_COUNT = 28;
 
     public static Optional<Point> findInventoryItemPoint(Client client, Item[] inventoryItems, int itemId) {
         if (client == null || inventoryItems == null) {

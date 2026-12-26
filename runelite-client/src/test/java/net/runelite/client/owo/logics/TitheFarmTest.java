@@ -3,6 +3,13 @@ package net.runelite.client.owo.logics;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import net.runelite.api.Client;
+import net.runelite.api.gameval.InterfaceID;
+import net.runelite.api.widgets.Widget;
+import net.runelite.client.owo.instruction.Command;
+import net.runelite.client.owo.instruction.OwoServer;
+import net.runelite.client.plugins.owo.OwoPlugin;
+import org.mockito.ArgumentCaptor;
 import net.runelite.api.GameObject;
 import net.runelite.api.gameval.ObjectID;
 import net.runelite.api.Item;
@@ -17,9 +24,36 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 public class TitheFarmTest {
+    @Test
+    public void spaceOnlyWhileLevelUpContinueIsVisible() {
+        OwoPlugin plugin = mock(OwoPlugin.class);
+        Client client = mock(Client.class);
+        OwoServer server = mock(OwoServer.class);
+        when(plugin.getClient()).thenReturn(client);
+        when(plugin.getServer()).thenReturn(server);
+        TitheFarm logic = new TitheFarm(plugin);
+        clearInvocations(server);
+        assertFalse(logic.handleLevelUp(10));
+        Widget prompt = mock(Widget.class);
+        when(client.getWidget(InterfaceID.LevelupDisplay.CONTINUE)).thenReturn(prompt);
+        assertTrue(logic.handleLevelUp(11));
+        assertTrue(logic.handleLevelUp(12));
+        assertTrue(logic.handleLevelUp(13));
+        ArgumentCaptor<Command> command = ArgumentCaptor.forClass(Command.class);
+        verify(server).updateCommand(command.capture());
+        assertEquals(List.of(" "), command.getValue().getInstructions().get(0).getParameters().getKeys());
+        assertTrue(logic.handleLevelUp(14));
+        when(prompt.isHidden()).thenReturn(true);
+        assertFalse(logic.handleLevelUp(17));
+        verify(server, times(2)).updateCommand(command.capture());
+    }
+
     @Test
     public void extraPatchDoesNotShiftRoute() {
         List<Point> grid = new ArrayList<>();

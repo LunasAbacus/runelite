@@ -148,6 +148,9 @@ public class OwoPlugin extends Plugin
 			case TITHE_FARM:
 				this.activeLogic = new TitheFarm(this);
 				break;
+			case VALE_TOTEMS:
+				this.activeLogic = new ValeTotems(this);
+				break;
 			case CALCIFIED_ROCKS:
 				this.activeLogic = new CalcifiedRocks(this);
 				break;

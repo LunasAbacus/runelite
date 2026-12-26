@@ -56,11 +56,26 @@ public class InstructionFactory {
         ));
     }
 
-    public static Command createClickAllCommand(List<Point> points, int minMilliseconds, int maxMilliseconds){
-        List<Instruction> instructions = new ArrayList<>();
+    public static Command createClickAllCommand(List<Point> points, int minMilliseconds, int maxMilliseconds) {
+        List<Instruction> clicks = new ArrayList<>();
         for (Point point : points) {
-            instructions.add(InstructionFactory.createClickInstruction(point));
-            instructions.add(InstructionFactory.createIdleByMillisInstruction(minMilliseconds, maxMilliseconds));
+            clicks.add(createClickInstruction(point));
+        }
+        Command command = createSpacedClicks(clicks, minMilliseconds, maxMilliseconds);
+        // Existing callers also expect a pause after the last click.
+        if (!clicks.isEmpty()) {
+            command.getInstructions().add(createIdleByMillisInstruction(minMilliseconds, maxMilliseconds));
+        }
+        return command;
+    }
+
+    public static Command createSpacedClicks(List<Instruction> clicks, int minMilliseconds, int maxMilliseconds) {
+        List<Instruction> instructions = new ArrayList<>();
+        for (Instruction click : clicks) {
+            if (!instructions.isEmpty()) {
+                instructions.add(createIdleByMillisInstruction(minMilliseconds, maxMilliseconds));
+            }
+            instructions.add(click);
         }
         return new Command(instructions);
     }

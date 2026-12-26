@@ -19,9 +19,11 @@ import net.runelite.api.coords.LocalPoint;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.events.GameTick;
 import net.runelite.api.events.MenuOptionClicked;
+import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.gameval.InventoryID;
 import net.runelite.api.gameval.ObjectID;
 import net.runelite.api.gameval.VarbitID;
+import net.runelite.api.widgets.Widget;
 import net.runelite.client.owo.OwoLogic;
 import net.runelite.client.owo.instruction.InstructionFactory;
 import net.runelite.client.owo.utils.InventoryUtils;
@@ -47,6 +49,7 @@ public class TitheFarm extends OwoLogic<TitheFarm.State> {
     private final Cycle cycle = new Cycle();
     private final PendingClick pending = new PendingClick();
     private int walkUntil;
+    private int levelUpRetryTick;
     private final List<Point> patchTiles = new ArrayList<>();
     private final List<Point> serviceTiles = new ArrayList<>();
     private int baseX, baseY, plane;
@@ -442,11 +445,28 @@ public class TitheFarm extends OwoLogic<TitheFarm.State> {
         }
     }
 
+    boolean handleLevelUp(int now) {
+        Widget prompt = client.getWidget(InterfaceID.LevelupDisplay.CONTINUE);
+        if (prompt == null || prompt.isHidden()) {
+            levelUpRetryTick = 0;
+            return false;
+        }
+        if (now >= levelUpRetryTick) {
+            server.updateCommand(InstructionFactory.createTypeCommand(" "));
+            plugin.setDebugText("Dismissing level-up message");
+            levelUpRetryTick = now + 3;
+        }
+        return true;
+    }
+
     @Override
     public void onGameTick(GameTick tick) {
         super.onGameTick(tick);
         Player player = client.getLocalPlayer();
         int now = client.getTickCount();
+        if (player == null || handleLevelUp(now)) {
+            return;
+        }
         if (isPerformingAction(1)) {
             pending.busy(now);
             if (walkUntil != 0) {
@@ -460,7 +480,7 @@ public class TitheFarm extends OwoLogic<TitheFarm.State> {
             return;
         }
         walkUntil = 0;
-        if (player == null || !canAct() || !refreshInventory()) {
+        if (!canAct() || !refreshInventory()) {
             return;
         }
 
