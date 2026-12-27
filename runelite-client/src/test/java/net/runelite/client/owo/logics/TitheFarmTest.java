@@ -7,6 +7,8 @@ import net.runelite.api.Client;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.widgets.Widget;
 import net.runelite.client.owo.instruction.Command;
+import net.runelite.client.owo.instruction.Instruction;
+import net.runelite.client.owo.instruction.InstructionType;
 import net.runelite.client.owo.instruction.OwoServer;
 import net.runelite.client.plugins.owo.OwoPlugin;
 import org.mockito.ArgumentCaptor;
@@ -31,6 +33,38 @@ import static org.mockito.Mockito.when;
 
 public class TitheFarmTest {
     @Test
+    public void farmClicksPreserveUrgentTimingAndUseSmallRadii() {
+        Point slot = new Point(50, 50);
+        Point patch = new Point(100, 100);
+        for (TitheFarm.State action : List.of(PLANT, WATER, HARVEST, CLEAR, DEPOSIT, REFILL)) {
+            boolean paired = action == PLANT || action == REFILL;
+            Command command = paired ? TitheFarm.farmClicks(action, slot, patch)
+                    : TitheFarm.farmClicks(action, patch);
+            List<Instruction> steps = command.getInstructions();
+            int first = action == PLANT || action == WATER ? 0 : 1;
+            if (first == 1) {
+                assertReactionDelay(steps.get(0));
+            }
+            assertEquals(first + (paired ? 4 : 1), steps.size());
+            for (int i = first; i < steps.size(); i += 2) {
+                assertEquals(InstructionType.CLICK, steps.get(i).getType());
+                assertEquals(Integer.valueOf(2), steps.get(i).getParameters().getRadius());
+                if (paired) {
+                    assertEquals(InstructionType.SLEEP, steps.get(i + 1).getType());
+                    assertEquals(Integer.valueOf(100), steps.get(i + 1).getParameters().getWaitMinMillis());
+                    assertEquals(Integer.valueOf(180), steps.get(i + 1).getParameters().getWaitMaxMillis());
+                }
+            }
+        }
+    }
+
+    private static void assertReactionDelay(Instruction step) {
+        assertEquals(InstructionType.SLEEP, step.getType());
+        assertEquals(Integer.valueOf(120), step.getParameters().getWaitMinMillis());
+        assertEquals(Integer.valueOf(320), step.getParameters().getWaitMaxMillis());
+    }
+
+    @Test
     public void spaceOnlyWhileLevelUpContinueIsVisible() {
         OwoPlugin plugin = mock(OwoPlugin.class);
         Client client = mock(Client.class);
@@ -47,7 +81,8 @@ public class TitheFarmTest {
         assertTrue(logic.handleLevelUp(13));
         ArgumentCaptor<Command> command = ArgumentCaptor.forClass(Command.class);
         verify(server).updateCommand(command.capture());
-        assertEquals(List.of(" "), command.getValue().getInstructions().get(0).getParameters().getKeys());
+        assertReactionDelay(command.getValue().getInstructions().get(0));
+        assertEquals(List.of(" "), command.getValue().getInstructions().get(1).getParameters().getKeys());
         assertTrue(logic.handleLevelUp(14));
         when(prompt.isHidden()).thenReturn(true);
         assertFalse(logic.handleLevelUp(17));

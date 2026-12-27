@@ -5,15 +5,13 @@ import java.awt.Shape;
 import java.awt.geom.Area;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
-import java.util.Random;
-import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Predicate;
 import net.runelite.api.*;
 import net.runelite.api.Point;
 import net.runelite.api.coords.LocalPoint;
-import net.runelite.api.coords.WorldArea;
 import net.runelite.api.coords.WorldPoint;
 import net.runelite.api.events.GameTick;
 import net.runelite.api.events.GameStateChanged;
@@ -36,31 +34,85 @@ import net.runelite.client.plugins.owo.OwoPlugin;
 public class ValeTotems extends OwoLogic<ValeTotems.State> {
     enum State { START, BANK, WALK, SHORTCUT, BUILD, CARVE, DECORATE, COLLECT, PAUSED }
 
-    // The wiki pack numbers navigation clicks, not totems. Its START is site 1,
-    // east of the actual Auburnvale bank.
-    // Source: https://oldschool.runescape.wiki/w/Vale_Totems/Strategies#Tile_Packs
-    static final WorldPoint[] MARKERS = {
-        tile(5684,45,14), tile(5684,45,8), tile(5683,58,56), tile(5940,5,3),
-        tile(5683,60,50), tile(5683,47,49), tile(5683,31,41), tile(5683,14,43),
-        tile(5683,5,23), tile(5427,57,27), tile(5427,42,10), tile(5427,43,37),
-        tile(5427,30,45), tile(5427,2,54), tile(5428,18,9), tile(5428,24,26),
-        tile(5428,25,47), tile(5428,39,35), tile(5428,41,18), tile(5428,53,1),
-        tile(5684,7,11), tile(5684,27,18)
-    };
-    // After leaving the bank over the wall, head straight south to site 5.
-    static final int HALF_BANK = 7;
-    static final int[] ROUTE = {0,1,2,3,5,6,8,11,10,11,12,13,15,16,18,19,21};
-    static final int[] SITES = {0,-1,-1,1,-1,2,3,-1,4,-1,-1,5,-1,6,-1,7,-1};
-    // Cache site numbering runs the opposite way around the valley to this route.
-    static final int[] GAME_SITES = {6,5,4,3,2,1,0,7};
+    enum Target {
+        OBJECT(5, 120), INTERFACE(6, 120), MINIMAP(8, 150), WALL_APPROACH(2, 150);
+
+        private final int radius;
+        private final int minDelay;
+
+        Target(int radius, int minDelay) {
+            this.radius = radius;
+            this.minDelay = minDelay;
+        }
+
+        Command click(Point point) {
+            return clicks(List.of(InstructionFactory.createClickInstruction(point)));
+        }
+
+        Command clicks(List<Instruction> clicks) {
+            for (Instruction click : clicks) {
+                click.getParameters().setRadius(radius);
+            }
+            Command command = InstructionFactory.createSpacedClicks(clicks, 120, 180);
+            if (!clicks.isEmpty()) {
+                command.getInstructions().add(0, InstructionFactory.createIdleByMillisInstruction(minDelay, minDelay + 200));
+            }
+            return command;
+        }
+    }
+
     static final WorldPoint AUBURN_BANK = new WorldPoint(1416,3353,0);
     private static final WorldPoint NEMUS_BANK = new WorldPoint(1386,3310,0);
     private static final WorldPoint BANK_WALL = new WorldPoint(1387,3302,0);
+    // Leave room for minimap click variation so pathfinding stays south of the wall.
+    static final WorldPoint SOUTH_APPROACH = BANK_WALL.dy(-4);
+    private static final WorldPoint BALANCE = new WorldPoint(1453,3336,0);
+    private static final WorldPoint LANDING = new WorldPoint(1453,3329,0);
+
+    // Only the objectives are mandatory. Bearings are used for the first long click
+    // when the totem is off the minimap. The coordinates are fallback estimates
+    // for sites outside the loaded scene, never checkpoints to walk through.
+    enum Stop {
+        // Angle south to clear the buildings outside Auburnvale bank and on the way to #8.
+        AUBURN, ONE(7, 3, -1, 1453,3342), LOG,
+        TWO(6, 3, -2, 1477,3331), THREE(5, -1,-1, 1439,3305), FOUR(4, -1,-1, 1413,3287),
+        NEMUS, FIVE(3, 0,-1, 1386,3274),
+        SIX(2, -1,1, 1346,3318), SEVEN(1, 1,1, 1368,3354), EIGHT(8, 1,-2, 1397,3329);
+
+        final int gameSite;
+        final int dx;
+        final int dy;
+        final WorldPoint estimate;
+
+        Stop() {
+            this(0, 0, 0, 0, 0);
+        }
+
+        Stop(int gameSite, int dx, int dy, int x, int y) {
+            this.gameSite = gameSite;
+            this.dx = dx;
+            this.dy = dy;
+            this.estimate = gameSite == 0 ? null : new WorldPoint(x, y, 0);
+        }
+
+        private static final Stop[] ORDER = values();
+
+        Stop next() {
+            return ORDER[(ordinal() + 1) % ORDER.length];
+        }
+
+        WorldPoint approach(WorldPoint here, WorldPoint start, WorldPoint target) {
+            return here.distanceTo(start) < 4 ? here.dx(dx * 32).dy(dy * 32) : target;
+        }
+    }
+
     private static final String[] ANIMALS = {"buffalo", "jaguar", "eagle", "snake", "scorpion"};
-    private int cursor;
+    private Stop stop = Stop.AUBURN;
+    private WorldPoint approachStart;
     private boolean initialized;
     private boolean restocked;
     private int readyTick;
+    private int idleUntil;
     private int retryTick;
     private String lastAction;
     private boolean withdrawingBows;
@@ -75,7 +127,11 @@ public class ValeTotems extends OwoLogic<ValeTotems.State> {
         return moving ? Math.max(previous, tick + 2) : previous;
     }
 
-    // Only delay retries of the same action. A changed widget or site can proceed immediately.
+    static boolean routeTimedOut(int tick, int progressTick, int idleUntil) {
+        return tick - Math.max(progressTick, idleUntil) > 150;
+    }
+
+    // Commands include a reaction delay. Only repeated actions need the extra retry cooldown.
     private boolean send(Command command, String action, Point point, int retryTicks) {
         int tick = client.getTickCount();
         if (action.equals(lastAction) && tick < retryTick) {
@@ -88,8 +144,8 @@ public class ValeTotems extends OwoLogic<ValeTotems.State> {
         server.updateCommand(command);
         return true;
     }
-    private WorldPoint shortcutFrom;
-    private int shortcutTick;
+    private int bankOpenDeadline;
+    private int shortcutRetryTick;
     private int progressTick;
     private WorldPoint lastProgress;
 
@@ -97,10 +153,6 @@ public class ValeTotems extends OwoLogic<ValeTotems.State> {
         super(plugin, State.START);
         server.updateCommand(InstructionFactory.createDefaultIdle());
         plugin.setDebugText("Vale Totems: start at Auburnvale bank with a knife; 4 maple logs + 16 maple longbows (u)");
-    }
-
-    static WorldPoint tile(int region, int x, int y) {
-        return WorldPoint.fromRegion(region, x, y, 0);
     }
 
     static int nextAnimal(int[] spirits, int[] carved) {
@@ -126,7 +178,7 @@ public class ValeTotems extends OwoLogic<ValeTotems.State> {
         if (bows != null) {
             clicks.add(InstructionFactory.createShiftClickInstruction(bows.getX(), bows.getY()));
         }
-        return InstructionFactory.createSpacedClicks(clicks, 120, 180);
+        return Target.INTERFACE.clicks(clicks);
     }
 
     private void pause(String reason) {
@@ -148,6 +200,10 @@ public class ValeTotems extends OwoLogic<ValeTotems.State> {
         if (state == State.PAUSED || client.getGameState() != GameState.LOGGED_IN || client.getLocalPlayer() == null) {
             return;
         }
+        int tick = client.getTickCount();
+        if (tick < idleUntil) {
+            return;
+        }
         WorldPoint here = client.getLocalPlayer().getWorldLocation();
         if (!initialized) {
             if (here.distanceTo(AUBURN_BANK) > 15) {
@@ -162,11 +218,10 @@ public class ValeTotems extends OwoLogic<ValeTotems.State> {
             lastProgress = here;
             progressTick = client.getTickCount();
         }
-        if (client.getTickCount() - progressTick > 150) {
+        if (routeTimedOut(tick, progressTick, idleUntil)) {
             pause("no route progress for 90 seconds; check camera, supplies, and shortcut requirements");
             return;
         }
-        int tick = client.getTickCount();
         Player player = client.getLocalPlayer();
         LocalPoint local = player.getLocalLocation();
         boolean inMotion = moving(isMoving(), lastLocal, local, player.getPoseAnimation(), player.getIdlePoseAnimation());
@@ -177,7 +232,7 @@ public class ValeTotems extends OwoLogic<ValeTotems.State> {
         }
         Widget levelUp = client.getWidget(InterfaceID.LevelupDisplay.CONTINUE);
         if (levelUp != null && !levelUp.isHidden() && !levelUp.getBounds().isEmpty()) {
-            click(center(levelUp.getBounds()), "Continue level-up dialogue");
+            click(Target.INTERFACE, center(levelUp.getBounds()), "Continue level-up dialogue");
             return;
         }
         if (client.isMenuOpen() || client.getLocalPlayer().getAnimation() != -1) {
@@ -198,17 +253,15 @@ public class ValeTotems extends OwoLogic<ValeTotems.State> {
             pause("maple longbow decorations require 55 Fletching");
             return;
         }
-        // The full marker route includes the 45 Agility log balance.
+        // The route includes the 45 Agility log balance.
         if (client.getBoostedSkillLevel(Skill.AGILITY) < 45) {
             pause("this shortcut route requires 45 Agility");
             return;
         }
         boolean bankOpen = BankUtils.isBankInterfaceOpen(client);
-        if (shortcutFrom == null && !bankOpen) {
-            skipVisibleApproach();
-        }
-        boolean bankStop = cursor == 0 || cursor == HALF_BANK;
+        boolean bankStop = stop == Stop.AUBURN || stop == Stop.NEMUS;
         if (bankOpen) {
+            bankOpenDeadline = 0;
             if (!bankStop) {
                 pause("unexpected bank interface while on route");
             } else {
@@ -216,38 +269,31 @@ public class ValeTotems extends OwoLogic<ValeTotems.State> {
             }
             return;
         }
-        if (bankStop && !restocked) {
-            setState(State.BANK);
-            if (cursor == HALF_BANK && here.getY() <= 3302) {
-                crossBankWall(here, true);
-            } else {
-                openBank(here);
-            }
+        if (tick < bankOpenDeadline) {
             return;
         }
-        if (cursor == HALF_BANK) {
-            if (here.getY() >= 3303) {
-                crossBankWall(here, false);
+        if (bankStop) {
+            setState(State.BANK);
+            if (stop == Stop.NEMUS && needsWallCrossing(here, restocked)) {
+                crossBankWall(here, !restocked);
+            } else if (!restocked) {
+                openBank(here);
             } else {
                 advance();
             }
-            return;
-        }
-        int site = SITES[cursor];
-        if (site >= 0) {
-            totem(site, here, inv);
+        } else if (stop == Stop.LOG) {
+            crossLog(here);
         } else {
-            navigate(here);
+            totem(here, inv);
         }
     }
 
     private void advance() {
-        cursor = (cursor + 1) % ROUTE.length;
-        if (cursor == 0 || cursor == HALF_BANK) {
-            restocked = false;
-            withdrawingBows = false;
-        }
-        shortcutFrom = null;
+        stop = stop.next();
+        restocked = false;
+        withdrawingBows = false;
+        approachStart = null;
+        shortcutRetryTick = 0;
         progressTick = client.getTickCount();
         setState(State.WALK);
     }
@@ -271,7 +317,7 @@ public class ValeTotems extends OwoLogic<ValeTotems.State> {
         if (logsNeeded < 0) {
             Point p = InventoryUtils.findInventoryItemPoint(client, inv.getItems(), ItemID.MAPLE_LOGS).orElse(null);
             if (p != null) {
-                send(new Command(List.of(InstructionFactory.createShiftClickInstruction(p.getX(), p.getY()))),
+                send(Target.INTERFACE.clicks(List.of(InstructionFactory.createShiftClickInstruction(p.getX(), p.getY()))),
                     "Shift-deposit maple logs", p, 4);
             }
             return;
@@ -305,60 +351,102 @@ public class ValeTotems extends OwoLogic<ValeTotems.State> {
         }
         restocked = true;
         progressTick = client.getTickCount();
-        server.updateCommand(InstructionFactory.createTypeCommand("{Escape}"));
+        server.updateCommand(InstructionFactory.createTypeCommandWithPreWait("{Escape}", 120));
         readyTick = client.getTickCount() + 1;
     }
 
+    static boolean needsWallCrossing(WorldPoint here, boolean leavingBank) {
+        boolean inside = here.getY() > BANK_WALL.getY();
+        return leavingBank == inside;
+    }
+
     private void crossBankWall(WorldPoint here, boolean entering) {
-        WorldPoint approach = new WorldPoint(1387, entering ? 3301 : 3304, 0);
+        WorldPoint approach = entering ? SOUTH_APPROACH : BANK_WALL.dy(2);
         TileObject wall = bankWall();
         if (visible(wall)) {
-            clickObject(wall, "Climb-over");
-        } else if (here.distanceTo(approach) > 3) {
-            walk(here, approach, true);
+            if (clickObject(wall, "Climb-over")) {
+                readyTick = client.getTickCount() + 4;
+            }
+        } else if (here.distanceTo(approach) > (entering ? 1 : 3)) {
+            walk(here, approach, entering ? Target.WALL_APPROACH : Target.MINIMAP);
         } else {
             plugin.setDebugText("Adjust camera: Nemus Retreat bank wall");
         }
     }
 
+    static NPC southernBanker(Iterable<? extends NPC> npcs, WorldPoint bank) {
+        NPC banker = null;
+        for (NPC npc : npcs) {
+            if (npc.getWorldLocation().distanceTo(bank) > 15
+                || !("Bank buffalo".equalsIgnoreCase(npc.getName()) || "Banker".equalsIgnoreCase(npc.getName()))) {
+                continue;
+            }
+            if (banker == null || npc.getWorldLocation().getY() < banker.getWorldLocation().getY()) {
+                banker = npc;
+            }
+        }
+        return banker;
+    }
+
     private void openBank(WorldPoint here) {
-        WorldPoint bank = cursor == 0 ? AUBURN_BANK : NEMUS_BANK;
-        for (NPC npc : client.getTopLevelWorldView().npcs()) {
-            if (npc.getWorldLocation().distanceTo(bank) <= 15 && npc.getName() != null
-                && (npc.getName().equalsIgnoreCase("Bank buffalo") || npc.getName().equalsIgnoreCase("Banker"))) {
-                Point p = scenePoint(npc.getConvexHull());
-                if (p != null) {
-                    click(p, "Open " + npc.getName());
-                    return;
-                }
+        WorldPoint bank = stop == Stop.AUBURN ? AUBURN_BANK : NEMUS_BANK;
+        NPC banker = southernBanker(client.getTopLevelWorldView().npcs(), bank);
+        if (banker != null) {
+            Point p = scenePoint(banker.getConvexHull());
+            if (p != null) {
+                requestBank(p, "Open " + banker.getName());
+                return;
+            }
+            if (stop == Stop.AUBURN) {
+                walk(here, banker.getWorldLocation());
+                return;
             }
         }
         TileObject booth = objects().stream().filter(o -> o.getWorldLocation().distanceTo(bank) <= 12)
-            .filter(o -> hasAction(o, "Bank")).findFirst().orElse(null);
-        if (booth != null && clickObject(booth, "Bank")) {
+            .filter(o -> hasAction(o, "Bank"))
+            .min(Comparator.comparingInt(o -> o.getWorldLocation().getY())).orElse(null);
+        Point boothPoint = booth == null ? null : objectPoint(booth);
+        if (boothPoint != null) {
+            requestBank(boothPoint, "Bank at step " + stop);
             return;
         }
         walk(here, bank);
     }
 
-    private void totem(int site, WorldPoint here, ItemContainer inv) {
-        // All eight sites have the same 18-varbit block and six scene objects.
-        int v = VarbitID.ENT_TOTEMS_SITE_1_BASE + GAME_SITES[site] * 18;
-        int object = ObjectID.ENT_TOTEMS_SITE_1_BASE + GAME_SITES[site] * 6;
+    private void requestBank(Point point, String action) {
+        // The banker can leave the viewport before movement or the bank widget registers.
+        if (send(Target.INTERFACE.click(point), action, point, 5)) {
+            bankOpenDeadline = client.getTickCount() + 5;
+        }
+    }
+
+    private void totem(WorldPoint here, ItemContainer inv) {
+        int site = stop.gameSite - 1;
+        int v = VarbitID.ENT_TOTEMS_SITE_1_BASE + site * 18;
+        int object = ObjectID.ENT_TOTEMS_SITE_1_BASE + site * 6;
         TileObject base = find(object);
+        if (approachStart == null) {
+            approachStart = here;
+        }
         if (!visible(base)) {
-            WorldPoint target = MARKERS[ROUTE[cursor]];
-            Point icon = minimap(base == null ? target : base.getWorldLocation());
-            if (icon != null && here.distanceTo(target) > 3) {
-                click(icon, "Approach totem " + (site + 1));
+            setState(State.WALK);
+            WorldPoint target = base == null ? stop.estimate : base.getWorldLocation();
+            Point icon = minimap(target);
+            if (icon != null && here.distanceTo(target) > 2) {
+                click(Target.MINIMAP, icon, "Approach totem " + stop);
             } else {
-                walk(here, target);
+                walk(here, icon == null ? stop.approach(here, approachStart, target) : target);
             }
             return;
         }
         int decorations = client.getVarbitValue(v + 6);
         if (client.getVarbitValue(v) != 0 && decorations >= 4) {
             advance();
+            int ticks = shouldRandomIdle(TaskIntensity.MEDIUM);
+            if (ticks > 0) {
+                idleUntil = client.getTickCount() + ticks;
+                idle("Between totems for " + ticks + " ticks");
+            }
             return;
         }
         TileObject offerings = find(object + 4);
@@ -367,13 +455,13 @@ public class ValeTotems extends OwoLogic<ValeTotems.State> {
             if (visible(offerings)) {
                 clickObject(offerings, "Claim");
             } else {
-                walk(here, MARKERS[ROUTE[cursor]]);
+                walk(here, offerings.getWorldLocation());
             }
             return;
         }
         if (client.getVarbitValue(v) == 0) {
             if (inv.count(ItemID.MAPLE_LOGS) == 0) {
-                pause("out of maple logs at site " + (site + 1));
+                pause("out of maple logs at site " + stop);
                 return;
             }
             setState(State.BUILD);
@@ -388,7 +476,7 @@ public class ValeTotems extends OwoLogic<ValeTotems.State> {
             int[] spirits = {client.getVarbitValue(v + 7), client.getVarbitValue(v + 8), client.getVarbitValue(v + 9)};
             int animal = nextAnimal(spirits, carved);
             if (animal < 0) {
-                plugin.setDebugText("Waiting for three valid spirits at site " + (site + 1));
+                plugin.setDebugText("Waiting for three valid spirits at site " + stop);
                 return;
             }
             Widget title = client.getWidget(InterfaceID.Skillmulti.TITLE);
@@ -396,14 +484,15 @@ public class ValeTotems extends OwoLogic<ValeTotems.State> {
             if (title != null && !title.isHidden()
                 && clean(title.getText()).equals("what animal would you like to carve?")
                 && choice != null && !choice.isHidden() && !choice.getBounds().isEmpty()) {
-                send(InstructionFactory.createTypeCommand(Integer.toString(animal)), "Carve " + ANIMALS[animal - 1], null, 3);
+                send(InstructionFactory.createTypeCommandWithPreWait(Integer.toString(animal), 120),
+                    "Carve " + ANIMALS[animal - 1], null, 3);
             } else {
                 clickObject(base, "Carve");
             }
             return;
         }
         if (inv.count(ItemID.UNSTRUNG_MAPLE_LONGBOW) < 4 - decorations) {
-            pause("not enough maple longbows (u) to finish site " + (site + 1));
+            pause("not enough maple longbows (u) to finish site " + stop);
             return;
         }
         setState(State.DECORATE);
@@ -415,7 +504,7 @@ public class ValeTotems extends OwoLogic<ValeTotems.State> {
         for (int group : new int[]{InterfaceID.SKILLMULTI, InterfaceID.CHATMENU}) {
             Widget match = findWidget(client.getWidget(group, 0), item, text);
             if (match != null) {
-                click(center(match.getBounds()), "Choose " + text);
+                click(Target.INTERFACE, center(match.getBounds()), "Choose " + text);
                 return true;
             }
         }
@@ -441,14 +530,6 @@ public class ValeTotems extends OwoLogic<ValeTotems.State> {
             }
         }
         return null;
-    }
-
-    static int nextObjective(int step) {
-        while (step < ROUTE.length && step != HALF_BANK && SITES[step] < 0
-            && shortcutForMarker(ROUTE[step], ROUTE[(step + 1) % ROUTE.length]) < 0) {
-            step++;
-        }
-        return step % ROUTE.length;
     }
 
     private boolean visible(TileObject object) {
@@ -520,13 +601,35 @@ public class ValeTotems extends OwoLogic<ValeTotems.State> {
         }
         // Projection includes the outer rim, where clicks can miss the map.
         Point center = Perspective.localToMinimap(client, client.getLocalPlayer().getLocalLocation());
-        return center != null && center.distanceTo(point) <= 68 ? point : null;
+        return center != null && center.distanceTo(point) <= 68 - Target.MINIMAP.radius ? point : null;
     }
 
-    private TileObject shortcutAt(int step, int id) {
-        return id < 0 ? null : objects().stream().filter(o -> o.getId() == id)
-            .filter(o -> o.getWorldLocation().distanceTo(MARKERS[ROUTE[step]]) <= 3)
-            .findFirst().orElse(null);
+    private void crossLog(WorldPoint here) {
+        if (here.distanceTo(LANDING) <= 2) {
+            advance();
+            return;
+        }
+        if (client.getTickCount() < shortcutRetryTick) {
+            return;
+        }
+        TileObject log = objects().stream().filter(o -> o.getId() == ObjectID.AV_BALANCE_2)
+            .filter(o -> o.getWorldLocation().distanceTo(BALANCE) <= 3).findFirst().orElse(null);
+        if (!visible(log)) {
+            walk(here, BALANCE);
+            return;
+        }
+        ObjectComposition def = definition(log);
+        if (def != null) {
+            for (String action : def.getActions()) {
+                if (action != null && !action.equalsIgnoreCase("Examine")) {
+                    if (clickObject(log, action)) {
+                        setState(State.SHORTCUT);
+                        shortcutRetryTick = client.getTickCount() + 15;
+                    }
+                    return;
+                }
+            }
+        }
     }
 
     private TileObject bankWall() {
@@ -534,145 +637,60 @@ public class ValeTotems extends OwoLogic<ValeTotems.State> {
             .filter(o -> o.getWorldLocation().distanceTo(BANK_WALL) <= 1).findFirst().orElse(null);
     }
 
-    private void skipVisibleApproach() {
-        int goal = nextObjective(cursor);
-        if (goal == cursor) {
-            return;
-        }
-        boolean reachable;
-        if (goal == 0 || goal == HALF_BANK) {
-            WorldPoint target = goal == 0 ? AUBURN_BANK : BANK_WALL;
-            reachable = minimap(target) != null || (goal == HALF_BANK && visible(bankWall()));
-        } else if (SITES[goal] >= 0) {
-            TileObject base = find(ObjectID.ENT_TOTEMS_SITE_1_BASE + GAME_SITES[SITES[goal]] * 6);
-            reachable = visible(base) || minimap(base == null ? MARKERS[ROUTE[goal]] : base.getWorldLocation()) != null;
-        } else {
-            int id = shortcutForMarker(ROUTE[goal], ROUTE[goal + 1]);
-            reachable = visible(shortcutAt(goal, id)) || minimap(MARKERS[ROUTE[goal]]) != null;
-        }
-        if (reachable) {
-            while (cursor != goal) {
-                advance();
+    // Project world tiles so camera rotation and minimap zoom are respected.
+    // Work inward from the rim until a clear tile fits the whole click radius.
+    static WorldPoint farthestClick(WorldPoint here, WorldPoint aim, Predicate<WorldPoint> allowed) {
+        int dx = aim.getX() - here.getX();
+        int dy = aim.getY() - here.getY();
+        int distance = Math.max(Math.abs(dx), Math.abs(dy));
+        for (int step = Math.min(distance, 32); step >= 2; step--) {
+            int x = (int) Math.round((double) dx * step / distance);
+            int y = (int) Math.round((double) dy * step / distance);
+            WorldPoint center = here.dx(x).dy(y);
+            if (allowed.test(center)) {
+                return center;
             }
-        }
-    }
-
-    private void navigate(WorldPoint here) {
-        setState(State.WALK);
-        WorldPoint target = MARKERS[ROUTE[cursor]];
-        if (shortcutFrom != null) {
-            if (here.distanceTo(shortcutLanding(ROUTE[cursor])) <= 1) {
-                advance();
-                return;
-            }
-            if (client.getTickCount() - shortcutTick < 15) {
-                return;
-            }
-            shortcutFrom = null; // Retry only after the traversal had time to finish.
-        }
-        int shortcutId = shortcutForMarker(ROUTE[cursor], ROUTE[(cursor + 1) % ROUTE.length]);
-        TileObject shortcut = shortcutAt(cursor, shortcutId);
-        if (visible(shortcut)) {
-            ObjectComposition def = definition(shortcut);
-            if (def != null) {
-                for (String action : def.getActions()) {
-                    if (action != null && !action.equalsIgnoreCase("Examine")) {
-                        if (clickObject(shortcut, action)) {
-                            setState(State.SHORTCUT);
-                            shortcutFrom = here;
-                            shortcutTick = client.getTickCount();
-                        }
-                        return;
-                    }
+            // Try both sides of the bearing before shortening the stride.
+            int sideX = -Integer.signum(dy);
+            int sideY = Integer.signum(dx);
+            for (int side : new int[]{1, -1}) {
+                WorldPoint nearby = center.dx(side * sideX).dy(side * sideY);
+                if (allowed.test(nearby)) {
+                    return nearby;
                 }
             }
         }
-        if (here.distanceTo(target) <= 2) {
-            if (shortcutId < 0) {
-                advance();
-            } else {
-                plugin.setDebugText("Shortcut not visible; adjust camera at step " + cursor);
-            }
-        } else {
-            walk(here, target, shortcutId >= 0);
-        }
+        return null;
     }
 
-    static int shortcutForMarker(int marker, int next) {
-        if (marker == 1) {
-            return ObjectID.AV_BALANCE_2;
-        }
-        if (marker == 11 && next == 12) {
-            return ObjectID.AV_LOWWALL_CLIMB_1;
-        }
-        return -1;
+    private void walk(WorldPoint here, WorldPoint aim) {
+        walk(here, aim, Target.MINIMAP);
     }
 
-    private static WorldPoint shortcutLanding(int marker) {
-        if (marker == 1) {
-            return new WorldPoint(1453,3329,0);
-        }
-        return new WorldPoint(1387,3304,0);
+    static WorldPoint wallApproachClick(WorldPoint here, Predicate<WorldPoint> allowed) {
+        return farthestClick(here, SOUTH_APPROACH,
+            candidate -> candidate.getY() <= SOUTH_APPROACH.getY() && allowed.test(candidate));
     }
 
-    private void walk(WorldPoint here, WorldPoint target) {
-        walk(here, target, false);
-    }
-
-    static WorldPoint waypoint(WorldPoint here, WorldPoint target, boolean precise, Random random,
-                               Predicate<WorldPoint> allowed) {
-        int distance = here.distanceTo(target);
-        if (distance <= 2 || (precise && distance <= 12)) {
-            return target;
-        }
-        int step = distance <= 12 ? distance : 9 + random.nextInt(4);
-        WorldPoint anchor = new WorldPoint(here.getX() + (target.getX() - here.getX()) * step / distance,
-            here.getY() + (target.getY() - here.getY()) * step / distance, here.getPlane());
-        WorldPoint best = null;
-        int choices = 0;
-        for (int dx = -1; dx <= 1; dx++) {
-            for (int dy = -1; dy <= 1; dy++) {
-                WorldPoint candidate = anchor.dx(dx).dy(dy);
-                if (candidate.distanceTo(target) < distance && here.distanceTo(candidate) <= 12
-                    && allowed.test(candidate)) {
-                    choices++;
-                    if (random.nextInt(choices) == 0) {
-                        best = candidate;
-                    }
-                }
-            }
-        }
-        return best;
-    }
-
-    private void walk(WorldPoint here, WorldPoint target, boolean precise) {
-        int distance = here.distanceTo(target);
-        if (distance < 2) {
-            plugin.setDebugText("Target not visible; adjust camera at route step " + cursor);
-            return;
-        }
+    private void walk(WorldPoint here, WorldPoint aim, Target target) {
         WorldView view = client.getTopLevelWorldView();
         CollisionData[] maps = view.getCollisionMaps();
-        if (maps == null || maps[here.getPlane()] == null || here.getPlane() != target.getPlane()) {
+        if (maps == null || maps[here.getPlane()] == null || here.getPlane() != aim.getPlane()) {
             return;
         }
         int[][] flags = maps[here.getPlane()].getFlags();
-        WorldPoint waypoint = waypoint(here, target, precise, ThreadLocalRandom.current(), candidate -> {
+        Predicate<WorldPoint> allowed = candidate -> {
             LocalPoint lp = LocalPoint.fromWorld(view, candidate);
-            if (lp == null || (flags[lp.getSceneX()][lp.getSceneY()] & CollisionDataFlag.BLOCK_MOVEMENT_FULL) != 0
-                || Perspective.localToMinimap(client, lp) == null) {
-                return false;
-            }
-            return distance > 12 || candidate.equals(target) || new WorldArea(target, 1, 1)
-                .canTravelInDirection(view, candidate.getX() - target.getX(), candidate.getY() - target.getY());
-        });
-        if (waypoint == null) {
-            plugin.setDebugText("No clear waypoint at step " + cursor + " — check minimap zoom");
+            return lp != null && (flags[lp.getSceneX()][lp.getSceneY()] & CollisionDataFlag.BLOCK_MOVEMENT_FULL) == 0
+                && minimap(candidate) != null;
+        };
+        WorldPoint destination = target == Target.WALL_APPROACH
+            ? wallApproachClick(here, allowed) : farthestClick(here, aim, allowed);
+        if (destination == null) {
+            plugin.setDebugText("No clear approach to " + stop + " - check camera or minimap zoom");
             return;
         }
-        LocalPoint local = LocalPoint.fromWorld(view, waypoint);
-        Point p = local == null ? null : Perspective.localToMinimap(client, local);
-        click(p, "Walk route step " + cursor);
+        click(target, minimap(destination), "Walk toward " + stop);
     }
 
     private List<TileObject> objects() {
@@ -713,11 +731,11 @@ public class ValeTotems extends OwoLogic<ValeTotems.State> {
 
     private boolean clickObject(TileObject object, String action) {
         if (!hasAction(object, action)) {
-            plugin.setDebugText("Waiting for " + action + " at route step " + cursor);
+            plugin.setDebugText("Waiting for " + action + " at route step " + stop);
             return false;
         }
         Point p = objectPoint(object);
-        return p != null && send(InstructionFactory.createClickCommand(p, 0), action + " at step " + cursor,
+        return p != null && send(Target.OBJECT.click(p), action + " at step " + stop,
             p, action.equals("Decorate") ? 10 : 4);
     }
 
@@ -729,9 +747,9 @@ public class ValeTotems extends OwoLogic<ValeTotems.State> {
         return new Point((int) bounds.getCenterX(), (int) bounds.getCenterY());
     }
 
-    private void click(Point p, String description) {
+    private void click(Target target, Point p, String description) {
         if (p != null && OwoUtils.isPointOnScreen(p, client)) {
-            send(InstructionFactory.createClickCommand(p, 0), description, p, 3);
+            send(target.click(p), description, p, 3);
         }
     }
 }

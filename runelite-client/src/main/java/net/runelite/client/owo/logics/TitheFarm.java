@@ -25,6 +25,8 @@ import net.runelite.api.gameval.ObjectID;
 import net.runelite.api.gameval.VarbitID;
 import net.runelite.api.widgets.Widget;
 import net.runelite.client.owo.OwoLogic;
+import net.runelite.client.owo.instruction.Command;
+import net.runelite.client.owo.instruction.Instruction;
 import net.runelite.client.owo.instruction.InstructionFactory;
 import net.runelite.client.owo.utils.InventoryUtils;
 import net.runelite.client.owo.utils.OwoUtils;
@@ -46,6 +48,7 @@ public class TitheFarm extends OwoLogic<TitheFarm.State> {
             17, 12, 7, 2
     };
     private static final int FULL_WATER = ROUTE.length * 3;
+    private static final int CLICK_RADIUS = 2;
     private final Cycle cycle = new Cycle();
     private final PendingClick pending = new PendingClick();
     private int walkUntil;
@@ -411,6 +414,23 @@ public class TitheFarm extends OwoLogic<TitheFarm.State> {
         return true;
     }
 
+    static Command farmClicks(State action, Point... points) {
+        List<Instruction> instructions = new ArrayList<>();
+        // Keep the planting and watering circuit on its existing schedule.
+        if (action != State.PLANT && action != State.WATER) {
+            instructions.add(InstructionFactory.createIdleByMillisInstruction(120, 320));
+        }
+        for (Point point : points) {
+            Instruction click = InstructionFactory.createClickInstruction(point);
+            click.getParameters().setRadius(CLICK_RADIUS);
+            instructions.add(click);
+            if (points.length > 1) {
+                instructions.add(InstructionFactory.createIdleByMillisInstruction(100, 180));
+            }
+        }
+        return new Command(instructions);
+    }
+
     private void approach(int now, WorldPoint here, WorldPoint destination) {
         int distance = here.distanceTo(destination);
         if (distance <= 2) {
@@ -426,7 +446,7 @@ public class TitheFarm extends OwoLogic<TitheFarm.State> {
             idle("Bring minimap into view");
             return;
         }
-        server.updateCommand(InstructionFactory.createClickCommand(map));
+        server.updateCommand(farmClicks(state, map));
         plugin.setDebugText("Tithe Farm approaching " + state);
         walkUntil = now + 5;
     }
@@ -452,7 +472,9 @@ public class TitheFarm extends OwoLogic<TitheFarm.State> {
             return false;
         }
         if (now >= levelUpRetryTick) {
-            server.updateCommand(InstructionFactory.createTypeCommand(" "));
+            server.updateCommand(cycle.phase == Phase.PLANT || cycle.phase == Phase.WATER
+                    ? InstructionFactory.createTypeCommand(" ")
+                    : InstructionFactory.createTypeCommandWithPreWait(" ", 120));
             plugin.setDebugText("Dismissing level-up message");
             levelUpRetryTick = now + 3;
         }
@@ -528,9 +550,9 @@ public class TitheFarm extends OwoLogic<TitheFarm.State> {
                 idle("Open inventory");
                 return;
             }
-            server.updateCommand(InstructionFactory.createClickAllCommand(List.of(slot, point), 100, 180));
+            server.updateCommand(farmClicks(state, slot, point));
         } else {
-            server.updateCommand(InstructionFactory.createClickCommand(point));
+            server.updateCommand(farmClicks(state, point));
             pending.fruit = farm.fruit;
         }
         int index = java.util.Arrays.asList(farm.route).indexOf(target);
